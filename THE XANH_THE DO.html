@@ -1,0 +1,373 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Trò chơi Thẻ Xanh - Thẻ Đỏ</title>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils"></script>
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <style>
+        :root {
+            --green: #2ecc71;
+            --red: #e74c3c;
+            --blue: #3498db;
+            --dark: #2c3e50;
+        }
+        body { font-family: 'Segoe UI', Roboto, sans-serif; background: #f0f2f5; overflow-x: hidden; }
+        
+        .screen { display: none; min-height: 100vh; width: 100vw; flex-direction: column; align-items: center; padding: 20px; }
+        .active-screen { display: flex; }
+
+        /* Game UI */
+        #camera-wrapper { 
+            position: absolute; width: 220px; height: 220px; border-radius: 50%; border: 8px solid #2c3e50; 
+            overflow: hidden; background: #333; z-index: 20; left: 50%; top: 50%; transform: translate(-50%, -50%);
+            box-shadow: 0 10px 30px rgba(0,0,0,0.3);
+        }
+        video { transform: scaleX(-1); width: 100%; height: 100%; object-fit: cover; }
+        
+        .answer-card { 
+            width: 38%; height: 320px; border-radius: 35px; display: flex; flex-direction: column;
+            align-items: center; justify-content: center; font-size: 36px; color: white; font-weight: 900; 
+            transition: all 0.3s ease; position: relative; overflow: hidden; box-shadow: 0 10px 25px rgba(0,0,0,0.1);
+            text-align: center; padding: 20px;
+        }
+        
+        .progress-bar { position: absolute; bottom: 0; left: 0; height: 100%; width: 0%; background: rgba(255,255,255,0.3); transition: width 0.1s linear; }
+        .result-overlay { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 100px; background: rgba(255,255,255,0.2); opacity: 0; pointer-events: none; z-index: 25; }
+        .show-result { opacity: 1; }
+
+        .spinner { border: 3px solid rgba(0,0,0,0.1); width: 20px; height: 20px; border-radius: 50%; border-left-color: white; animation: spin 1s linear infinite; display: inline-block; }
+        @keyframes spin { to { transform: rotate(360deg); } }
+
+        /* Custom Scrollbar */
+        ::-webkit-scrollbar { width: 8px; }
+        ::-webkit-scrollbar-track { background: #f1f1f1; }
+        ::-webkit-scrollbar-thumb { background: #ccc; border-radius: 10px; }
+    </style>
+</head>
+<body>
+
+<!-- MÀN HÌNH THIẾT LẬP -->
+<div id="setup-screen" class="screen active-screen bg-slate-50 overflow-y-auto">
+    <div class="max-w-5xl w-full bg-white rounded-3xl shadow-xl p-8 my-8">
+        <div class="text-center mb-10">
+            <h1 class="text-3xl font-bold text-emerald-600 flex items-center justify-center gap-2">
+                🟢 THẺ ĐỎ TUYỆT ĐỐI VỚI THẺ XANH CÓ ĐIỀU KIỆN
+            </h1>
+        </div>
+
+        <div class="flex justify-center mb-10">
+            <button id="btn-start-game" class="bg-gradient-to-r from-blue-400 to-blue-600 hover:from-blue-500 hover:to-blue-700 text-white font-bold py-4 px-16 rounded-full shadow-xl transform transition active:scale-95 flex items-center gap-3 text-xl uppercase tracking-wider">
+                ▶ Bắt đầu trò chơi
+            </button>
+        </div>
+
+        <!-- Section AI -->
+        <div class="bg-emerald-50 border border-emerald-100 rounded-2xl p-6 mb-10">
+            <h3 class="text-emerald-700 font-bold mb-4 flex items-center gap-2">
+                ✨ Tạo câu hỏi tự động bằng AI
+            </h3>
+            <div class="flex gap-3">
+                <input id="ai-topic" type="text" placeholder="Nhập chủ đề (VD: Phép tính lớp 1, Thủ đô các nước...)" class="flex-1 p-4 rounded-xl border border-emerald-200 outline-none focus:ring-2 ring-emerald-500 shadow-sm">
+                <div class="flex items-center bg-white border border-emerald-200 rounded-xl px-4 shadow-sm">
+                    <input id="ai-count" type="number" value="5" min="1" max="10" class="w-10 text-center outline-none font-bold">
+                    <span class="text-gray-400 text-sm ml-1">câu</span>
+                </div>
+                <button id="btn-gen-ai" class="bg-blue-600 hover:bg-blue-700 text-white px-8 py-4 rounded-xl font-bold flex items-center gap-2 transition shadow-md">
+                    Tạo <span id="ai-loading" class="spinner hidden"></span>
+                </button>
+            </div>
+        </div>
+
+        <div class="relative flex items-center justify-center mb-10">
+            <div class="border-t w-full border-gray-200"></div>
+            <span class="absolute bg-white px-6 text-gray-400 text-xs font-bold uppercase tracking-widest">Hoặc thêm thủ công</span>
+        </div>
+
+        <!-- Form nhập thủ công -->
+        <div class="bg-slate-50 border border-slate-200 rounded-2xl p-8 mb-10 shadow-inner">
+            <div class="mb-6">
+                <label class="block text-gray-600 font-bold mb-2 text-sm">Câu hỏi</label>
+                <textarea id="manual-q" rows="2" placeholder="Nhập nội dung câu hỏi..." class="w-full p-4 rounded-xl border border-gray-200 outline-none focus:ring-2 ring-blue-500 text-lg shadow-sm resize-none"></textarea>
+            </div>
+            
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-6 mb-8">
+                <div>
+                    <label class="block text-emerald-600 font-bold mb-2 text-sm">Đáp án Trái (A)</label>
+                    <input id="label-left" type="text" placeholder="Nhập đáp án trái" class="w-full p-3 rounded-xl border border-gray-200 outline-none focus:border-emerald-500" value="Thẻ xanh">
+                </div>
+                <div>
+                    <label class="block text-rose-600 font-bold mb-2 text-sm">Đáp án Phải (B)</label>
+                    <input id="label-right" type="text" placeholder="Nhập đáp án phải" class="w-full p-3 rounded-xl border border-gray-200 outline-none focus:border-rose-500" value="Thẻ đỏ">
+                </div>
+                <div>
+                    <label class="block text-gray-600 font-bold mb-2 text-sm">Đáp án đúng</label>
+                    <div class="flex gap-2 h-[48px]">
+                        <button id="set-a" class="flex-1 rounded-xl border-2 border-emerald-500 bg-emerald-50 text-emerald-700 font-bold transition active:scale-95" onclick="setCorrect('A')">Trái (A)</button>
+                        <button id="set-b" class="flex-1 rounded-xl border-2 border-gray-200 bg-white text-gray-400 font-bold transition active:scale-95" onclick="setCorrect('B')">Phải (B)</button>
+                    </div>
+                </div>
+            </div>
+
+            <button id="btn-add-manual" class="w-full bg-blue-500 hover:bg-blue-600 text-white font-bold py-4 rounded-xl shadow-lg flex items-center justify-center gap-2 text-lg">
+                <span class="text-2xl">+</span> Thêm câu hỏi
+            </button>
+        </div>
+
+        <!-- Danh sách đã nhập -->
+        <div>
+            <h3 id="list-title" class="text-gray-800 font-extrabold mb-4 text-xl">Danh sách đã nhập (0)</h3>
+            <div id="manual-list" class="space-y-4">
+                <!-- Items render here -->
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- MÀN HÌNH TRÒ CHƠI -->
+<div id="game-screen" class="screen">
+    <div class="w-full max-w-5xl flex justify-between items-center mb-6">
+        <div class="bg-white px-8 py-3 rounded-2xl shadow-lg font-black text-2xl text-emerald-600 border-b-4 border-emerald-200">
+            Điểm: <span id="score">0</span>
+        </div>
+        <button id="btn-back-setup" class="bg-white/50 hover:bg-white px-4 py-2 rounded-xl text-gray-500 transition font-bold">✕ Đóng game</button>
+        <div id="status-indicator" class="bg-white px-6 py-3 rounded-2xl shadow-lg font-bold text-blue-600">Sẵn sàng</div>
+    </div>
+
+    <div class="w-full max-w-5xl bg-white p-12 rounded-[40px] shadow-2xl text-center relative mb-12 border-t-8 border-blue-400">
+        <div id="q-count" class="absolute top-6 left-1/2 -translate-x-1/2 text-sm font-bold text-gray-300 tracking-[0.2em] uppercase">Câu hỏi 1/5</div>
+        <h2 id="question-text" class="text-4xl font-black text-slate-800 leading-tight">Đang tải...</h2>
+    </div>
+
+    <div id="action-area" class="flex-1 w-full max-w-7xl flex justify-around items-end pb-12 relative">
+        <div id="card-left" class="answer-card bg-emerald-500">
+            <span id="display-label-left">Thẻ xanh</span>
+            <div class="absolute bottom-0 w-full h-12 bg-black/20 flex items-center justify-center text-sm font-bold uppercase tracking-widest">
+                <div id="progress-left" class="progress-bar"></div>
+                <span class="z-10">← Nghiêng trái</span>
+            </div>
+        </div>
+
+        <div id="camera-wrapper">
+            <video id="input-video" playsinline></video>
+            <div id="result-emoji" class="result-overlay"></div>
+        </div>
+
+        <div id="card-right" class="answer-card bg-rose-500">
+            <span id="display-label-right">Thẻ đỏ</span>
+            <div class="absolute bottom-0 w-full h-12 bg-black/20 flex items-center justify-center text-sm font-bold uppercase tracking-widest">
+                <div id="progress-right" class="progress-bar"></div>
+                <span class="z-10">Nghiêng phải →</span>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+    // --- KHAI BÁO BIẾN ---
+    const apiKey = ""; 
+    let quizData = [
+        { q: "Khi bị ốm, ba mẹ giúp em tắm gội, em chọn...", a: "A", left: "Thẻ xanh", right: "Thẻ đỏ" },
+        { q: "Người lạ đòi chạm vào vùng riêng tư của em, em chọn...", a: "B", left: "Thẻ xanh", right: "Thẻ đỏ" }
+    ];
+    let currentQuestion = 0;
+    let score = 0;
+    let canAnswer = false;
+    let isTransitioning = false;
+    let tiltProgress = 0;
+    let activeChoice = null;
+    let currentManualCorrect = 'A';
+    const HOLD_TIME = 1500;
+
+    // --- ELEMENTS ---
+    const screens = { setup: document.getElementById('setup-screen'), game: document.getElementById('game-screen') };
+    const manualList = document.getElementById('manual-list');
+    const questionText = document.getElementById('question-text');
+    const qCountLabel = document.getElementById('q-count');
+    const scoreEl = document.getElementById('score');
+    const videoElement = document.getElementById('input-video');
+
+    // --- SETUP FUNCTIONS ---
+    function setCorrect(choice) {
+        currentManualCorrect = choice;
+        const btnA = document.getElementById('set-a');
+        const btnB = document.getElementById('set-b');
+        if(choice === 'A') {
+            btnA.className = "flex-1 rounded-xl border-2 border-emerald-500 bg-emerald-50 text-emerald-700 font-bold transition";
+            btnB.className = "flex-1 rounded-xl border-2 border-gray-200 bg-white text-gray-400 font-bold transition";
+        } else {
+            btnB.className = "flex-1 rounded-xl border-2 border-rose-500 bg-rose-50 text-rose-700 font-bold transition";
+            btnA.className = "flex-1 rounded-xl border-2 border-gray-200 bg-white text-gray-400 font-bold transition";
+        }
+    }
+
+    function renderManualList() {
+        document.getElementById('list-title').innerText = `Danh sách đã nhập (${quizData.length})`;
+        manualList.innerHTML = quizData.map((item, index) => `
+            <div class="flex items-center justify-between bg-white p-5 rounded-2xl border border-gray-100 shadow-sm hover:shadow-md transition">
+                <div class="flex-1 pr-6">
+                    <div class="text-lg font-bold text-slate-800 mb-1">${item.q}</div>
+                    <div class="text-sm font-bold flex gap-3">
+                        <span class="${item.a === 'A' ? 'text-emerald-600' : 'text-gray-400'}">A: ${item.left}</span>
+                        <span class="text-gray-300">|</span>
+                        <span class="${item.a === 'B' ? 'text-rose-600' : 'text-gray-400'}">B: ${item.right}</span>
+                    </div>
+                </div>
+                <button onclick="deleteQuestion(${index})" class="text-gray-300 hover:text-rose-500 transition p-2">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+                    </svg>
+                </button>
+            </div>
+        `).join('');
+    }
+
+    window.deleteQuestion = (index) => {
+        quizData.splice(index, 1);
+        renderManualList();
+    };
+
+    // --- AI GENERATION ---
+    document.getElementById('btn-gen-ai').onclick = async () => {
+        const topic = document.getElementById('ai-topic').value;
+        const count = document.getElementById('ai-count').value;
+        const loader = document.getElementById('ai-loading');
+        if (!topic) return alert("Vui lòng nhập chủ đề!");
+        
+        loader.classList.remove('hidden');
+        try {
+            const systemPrompt = `Bạn là chuyên gia giáo dục. Tạo bộ câu hỏi trắc nghiệm (Thẻ Xanh/Thẻ Đỏ) về chủ đề được yêu cầu. 
+            Mỗi câu hỏi có 2 đáp án (Trái/Phải). Trả về định dạng JSON: [{"q": "nội dung", "a": "A hoặc B", "left": "nhãn đáp án A", "right": "nhãn đáp án B"}]`;
+            
+            const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-09-2025:generateContent?key=${apiKey}`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    contents: [{ parts: [{ text: `Tạo ${count} câu hỏi về: ${topic}` }] }],
+                    systemInstruction: { parts: [{ text: systemPrompt }] },
+                    generationConfig: { responseMimeType: "application/json" }
+                })
+            });
+
+            const data = await response.json();
+            const newQuestions = JSON.parse(data.candidates[0].content.parts[0].text);
+            quizData = [...quizData, ...newQuestions];
+            renderManualList();
+        } catch (e) {
+            alert("Có lỗi khi tạo câu hỏi bằng AI.");
+        } finally {
+            loader.classList.add('hidden');
+        }
+    };
+
+    // --- ADD MANUAL ---
+    document.getElementById('btn-add-manual').onclick = () => {
+        const q = document.getElementById('manual-q').value;
+        const left = document.getElementById('label-left').value;
+        const right = document.getElementById('label-right').value;
+        if (!q || !left || !right) return alert("Vui lòng nhập đầy đủ thông tin!");
+        
+        quizData.push({ q, a: currentManualCorrect, left, right });
+        document.getElementById('manual-q').value = "";
+        renderManualList();
+    };
+
+    // --- GAME ACTIONS ---
+    document.getElementById('btn-start-game').onclick = () => {
+        if (quizData.length === 0) return alert("Hãy thêm ít nhất 1 câu hỏi!");
+        currentQuestion = 0;
+        score = 0;
+        scoreEl.innerText = "0";
+        switchScreen('game');
+        loadQuestion();
+    };
+
+    document.getElementById('btn-back-setup').onclick = () => switchScreen('setup');
+
+    function switchScreen(screenId) {
+        Object.values(screens).forEach(s => s.classList.remove('active-screen'));
+        screens[screenId].classList.add('active-screen');
+    }
+
+    function loadQuestion() {
+        if (currentQuestion < quizData.length) {
+            const data = quizData[currentQuestion];
+            questionText.innerText = data.q;
+            qCountLabel.innerText = `Câu hỏi ${currentQuestion + 1}/${quizData.length}`;
+            document.getElementById('display-label-left').innerText = data.left;
+            document.getElementById('display-label-right').innerText = data.right;
+            resetProgress();
+            canAnswer = true;
+            isTransitioning = false;
+            document.getElementById('result-emoji').classList.remove('show-result');
+        } else {
+            questionText.innerText = `XUẤT SẮC! Tổng điểm của bạn: ${score}`;
+            canAnswer = false;
+        }
+    }
+
+    function resetProgress() {
+        tiltProgress = 0;
+        activeChoice = null;
+        document.getElementById('progress-left').style.width = "0%";
+        document.getElementById('progress-right').style.width = "0%";
+    }
+
+    function checkAnswer(choice) {
+        if (!canAnswer || isTransitioning) return;
+        canAnswer = false;
+        isTransitioning = true;
+        
+        const isCorrect = choice === quizData[currentQuestion].a;
+        if (isCorrect) score += 10;
+        scoreEl.innerText = score;
+        
+        const emoji = document.getElementById('result-emoji');
+        emoji.innerText = isCorrect ? "✅" : "❌";
+        emoji.classList.add('show-result');
+
+        setTimeout(() => {
+            currentQuestion++;
+            loadQuestion();
+        }, 2000);
+    }
+
+    // --- FACE DETECTION ---
+    const faceMesh = new FaceMesh({locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/${file}`});
+    faceMesh.setOptions({ maxNumFaces: 1, minDetectionConfidence: 0.6 });
+    faceMesh.onResults((results) => {
+        if (!results.multiFaceLandmarks || results.multiFaceLandmarks.length === 0 || !canAnswer) {
+            resetProgress();
+            return;
+        }
+        const landmarks = results.multiFaceLandmarks[0];
+        const tilt = (landmarks[263].y - landmarks[33].y) * 100;
+        
+        let choice = null;
+        if (tilt < -7) choice = 'A';
+        else if (tilt > 7) choice = 'B';
+
+        if (choice && choice === activeChoice) {
+            tiltProgress += 50;
+            const p = (tiltProgress / HOLD_TIME) * 100;
+            document.getElementById(choice === 'A' ? 'progress-left' : 'progress-right').style.width = p + "%";
+            if (tiltProgress >= HOLD_TIME) checkAnswer(choice);
+        } else {
+            resetProgress();
+            activeChoice = choice;
+        }
+    });
+
+    const camera = new Camera(videoElement, {
+        onFrame: async () => { if (screens.game.classList.contains('active-screen')) await faceMesh.send({image: videoElement}); },
+        width: 640, height: 480
+    });
+    camera.start();
+    renderManualList();
+
+</script>
+</body>
+</html>
